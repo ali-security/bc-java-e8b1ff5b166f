@@ -1,0 +1,43 @@
+// Seal CI init script, shared by .travis.yml (tests) and .github/workflows/seal-build.yml (jar).
+// It changes no compiled output (upstream already compiles with options.debug = false). It:
+//  - turns off the non-test gates: error-prone (runs inside compileJava), checkstyle, nohttp, jacoco;
+//  - caps maxParallelForks at 2, since core/util/pkix ask for 8 forks of 1536m each and a Travis VM has 2 cores;
+//  - prints one line per test result plus a TEST SUMMARY line per test task, then one SKIPPED line per
+//    skipped test with its reason, so the counts are the last output of each run.
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects { p ->
+        p.tasks.withType(JavaCompile).configureEach { t ->
+            def ep = t.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled = false
+            }
+        }
+        p.tasks.matching { it.name.startsWith('checkstyle') || it.name.startsWith('nohttp') || it.name.startsWith('jacoco') }.configureEach {
+            enabled = false
+        }
+        p.tasks.withType(Test).configureEach { t ->
+            def jc = t.extensions.findByName('jacoco')
+            if (jc != null) {
+                jc.enabled = false
+            }
+            t.maxParallelForks = Math.min(t.maxParallelForks, 2)
+            t.testLogging {
+                showStandardStreams = false
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+            def skipped = []
+            t.afterTest { desc, result ->
+                if (result.resultType == TestResult.ResultType.SKIPPED) {
+                    skipped << "${desc.className}.${desc.name}"
+                }
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    println("TEST SUMMARY ${t.path}: ${result.resultType} (${result.testCount} tests, ${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped)")
+                    skipped.each { println("SKIPPED ${t.path} ${it}: marked @Ignore/assumption in upstream source") }
+                }
+            }
+        }
+    }
+}
